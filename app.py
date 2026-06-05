@@ -7,6 +7,9 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+import importlib
+import analysis_engine
+importlib.reload(analysis_engine)
 from analysis_engine import (
     load_raw_file, get_employee_list, analyze_employee,
     forecast_deficit, generate_summary_text, create_download_excel,
@@ -91,7 +94,15 @@ with st.sidebar:
 
     st.markdown("---")
     st.markdown("### ⚙️ Settings")
-    st.markdown(f"- Target Utilization: **{int(TARGET_UTILIZATION*100)}%**")
+    target_util_pct = st.number_input(
+        "Target Utilization %",
+        min_value=50,
+        max_value=100,
+        value=90,
+        step=1,
+        help="Set the target utilization baseline (default: 90%)"
+    )
+    TARGET_UTILIZATION_DYNAMIC = target_util_pct / 100.0
     st.markdown(f"- Standard Weekly Hours: **40h**")
     st.markdown(f"- Cycle: **12 months**")
 
@@ -165,8 +176,8 @@ if analyze_all:
     all_monthly = {}
     all_forecasts = {}
     for emp in employees_to_analyze:
-        all_monthly[emp] = analyze_employee(df, emp)
-        all_forecasts[emp] = forecast_deficit(all_monthly[emp])
+        all_monthly[emp] = analyze_employee(df, emp, TARGET_UTILIZATION_DYNAMIC)
+        all_forecasts[emp] = forecast_deficit(all_monthly[emp], TARGET_UTILIZATION_DYNAMIC)
 
     # ---- KPI COMPARISON METRICS ----
     st.markdown("### 📊 Team Overview")
@@ -176,11 +187,11 @@ if analyze_all:
         short_name = emp.split(",")[0] if "," in emp else emp
         with metric_cols[i]:
             ytd_val = f['YTD_Utilization']
-            delta_color = "normal" if ytd_val >= 90 else "inverse"
+            delta_color = "normal" if ytd_val >= target_util_pct else "inverse"
             st.metric(
                 short_name,
                 f"{ytd_val:.1f}%",
-                delta=f"{ytd_val - 90:.1f}% vs 90%",
+                delta=f"{ytd_val - target_util_pct:.1f}% vs {target_util_pct}%",
                 delta_color=delta_color
             )
 
@@ -233,12 +244,12 @@ if analyze_all:
             marker=dict(size=8)
         ))
 
-    # 90% target line
+    # Target line
     fig_compare.add_trace(go.Scatter(
         x=all_months_sorted,
-        y=[90] * len(all_months_sorted),
+        y=[target_util_pct] * len(all_months_sorted),
         mode='lines',
-        name='90% Target',
+        name=f'{target_util_pct}% Target',
         line=dict(color='red', width=2, dash='dash')
     ))
 
@@ -275,9 +286,9 @@ if analyze_all:
 
     fig_ytd.add_trace(go.Scatter(
         x=all_months_sorted,
-        y=[90] * len(all_months_sorted),
+        y=[target_util_pct] * len(all_months_sorted),
         mode='lines',
-        name='90% Target',
+        name=f'{target_util_pct}% Target',
         line=dict(color='red', width=2, dash='dash')
     ))
 
@@ -305,10 +316,10 @@ if analyze_all:
             'YTD Util %': f"{f['YTD_Utilization']:.1f}%",
             'Total Billable (YTD)': f"{f['Total_Billable']:.0f}h",
             'Total Expected (YTD)': f"{f['Total_Expected']:.0f}h",
-            'Deficit to 90%': f"{f['Deficit_Hours']:.1f}h",
+            'Deficit to Target': f"{f['Deficit_Hours']:.1f}h",
             'Remaining Months': f['Remaining_Months'],
             'Required Monthly Util %': f"{f['Required_Monthly_Util_Pct']:.1f}%",
-            'Status': '✅ On Track' if f['YTD_Utilization'] >= 90 else '⚠️ Below Target'
+            'Status': '✅ On Track' if f['YTD_Utilization'] >= target_util_pct else '⚠️ Below Target'
         })
 
     deficit_df = pd.DataFrame(deficit_comparison)
@@ -380,17 +391,17 @@ else:
     # SINGLE EMPLOYEE VIEW
     # ===========================================================
     emp_name = employees_to_analyze[0]
-    monthly = analyze_employee(df, emp_name)
-    forecast = forecast_deficit(monthly)
+    monthly = analyze_employee(df, emp_name, TARGET_UTILIZATION_DYNAMIC)
+    forecast = forecast_deficit(monthly, TARGET_UTILIZATION_DYNAMIC)
 
     # ---- KPI METRICS ----
     col1, col2, col3, col4 = st.columns(4)
 
     with col1:
         ytd_val = forecast['YTD_Utilization']
-        delta_color = "normal" if ytd_val >= 90 else "inverse"
+        delta_color = "normal" if ytd_val >= target_util_pct else "inverse"
         st.metric("YTD Utilization", f"{ytd_val:.1f}%",
-                  delta=f"{ytd_val - 90:.1f}% vs target",
+                  delta=f"{ytd_val - target_util_pct:.1f}% vs target",
                   delta_color=delta_color)
 
     with col2:
@@ -403,7 +414,7 @@ else:
         if forecast['Remaining_Months'] > 0:
             st.metric("Required Monthly Util",
                       f"{forecast['Required_Monthly_Util_Pct']:.1f}%",
-                      help="Required utilization per month for remaining period to hit 90%")
+                      help=f"Required utilization per month for remaining period to hit {target_util_pct}%")
         else:
             st.metric("Status", "Year Complete")
 
@@ -441,9 +452,9 @@ else:
     ))
     fig1.add_trace(go.Scatter(
         x=monthly['Month'].astype(str),
-        y=[90] * len(monthly),
+        y=[target_util_pct] * len(monthly),
         mode='lines',
-        name='90% Target',
+        name=f'{target_util_pct}% Target',
         line=dict(color='red', width=2, dash='dash')
     ))
     fig1.add_trace(go.Scatter(
@@ -503,7 +514,7 @@ else:
         {'Metric': 'Total Expected Hours (YTD)', 'Value': f"{forecast['Total_Expected']:.1f}"},
         {'Metric': 'Months Observed', 'Value': str(forecast['Months_Observed'])},
         {'Metric': 'Remaining Months', 'Value': str(forecast['Remaining_Months'])},
-        {'Metric': 'Hour Deficit to Reach 90%', 'Value': f"{forecast['Deficit_Hours']:.1f}"},
+        {'Metric': f'Hour Deficit to Reach {target_util_pct}%', 'Value': f"{forecast['Deficit_Hours']:.1f}"},
         {'Metric': 'Required Monthly Util (Remaining)', 'Value': f"{forecast['Required_Monthly_Util_Pct']:.1f}%"},
     ])
     st.dataframe(forecast_df, use_container_width=True, hide_index=True)
@@ -535,14 +546,14 @@ st.caption(f"Using: **{provider_label}** — change in sidebar settings")
 if analyze_all:
     context_parts = []
     for emp in employees_to_analyze:
-        m = analyze_employee(df, emp)
-        f = forecast_deficit(m)
+        m = analyze_employee(df, emp, TARGET_UTILIZATION_DYNAMIC)
+        f = forecast_deficit(m, TARGET_UTILIZATION_DYNAMIC)
         context_parts.append(generate_summary_text(emp, m, f))
     data_context = "\n\n---\n\n".join(context_parts)
 else:
     emp_name = employees_to_analyze[0]
-    m = analyze_employee(df, emp_name)
-    f = forecast_deficit(m)
+    m = analyze_employee(df, emp_name, TARGET_UTILIZATION_DYNAMIC)
+    f = forecast_deficit(m, TARGET_UTILIZATION_DYNAMIC)
     data_context = generate_summary_text(emp_name, m, f)
 
 # Chat history in session state

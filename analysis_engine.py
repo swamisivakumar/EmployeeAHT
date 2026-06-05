@@ -35,7 +35,7 @@ def get_employee_list(df):
     return df['Empl Name'].unique().tolist()
 
 
-def analyze_employee(df, employee_name):
+def analyze_employee(df, employee_name, target_utilization=TARGET_UTILIZATION):
     """Perform full analysis for a given employee, returns monthly DataFrame"""
     emp_df = df[df['Empl Name'] == employee_name].copy()
     emp_df['Month'] = pd.Categorical(emp_df['Month'], categories=MONTH_ORDER, ordered=True)
@@ -55,8 +55,9 @@ def analyze_employee(df, employee_name):
     monthly['Cumulative_Expected'] = monthly['Expected_Hours'].cumsum()
     monthly['YTD_Utilization_Pct'] = (monthly['Cumulative_Billable'] / monthly['Cumulative_Expected']) * 100
 
+    target_pct = target_utilization * 100
     monthly['Status_vs_Target'] = monthly['Utilization_Pct'].apply(
-        lambda x: 'Above Target' if x >= 90 else 'Below Target'
+        lambda x: 'Above Target' if x >= target_pct else 'Below Target'
     )
     monthly['Flag'] = monthly['Utilization_Pct'].apply(
         lambda x: 'High Overtime/Burnout Risk' if x > 100 else ''
@@ -65,7 +66,7 @@ def analyze_employee(df, employee_name):
     return monthly
 
 
-def forecast_deficit(monthly):
+def forecast_deficit(monthly, target_utilization=TARGET_UTILIZATION):
     """Calculate gap analysis and required future utilization"""
     total_billable = monthly['Cumulative_Billable'].iloc[-1]
     total_expected = monthly['Cumulative_Expected'].iloc[-1]
@@ -74,7 +75,7 @@ def forecast_deficit(monthly):
     months_observed = len(monthly)
     remaining_months = TOTAL_MONTHS_IN_CYCLE - months_observed
     avg_monthly_expected = monthly['Expected_Hours'].mean()
-    target_ytd_hours = TARGET_UTILIZATION * (total_expected + remaining_months * avg_monthly_expected)
+    target_ytd_hours = target_utilization * (total_expected + remaining_months * avg_monthly_expected)
     deficit_hours = target_ytd_hours - total_billable
 
     if remaining_months > 0:
@@ -95,6 +96,7 @@ def forecast_deficit(monthly):
         'Deficit_Hours': deficit_hours,
         'Required_Monthly_Billable': required_monthly_billable,
         'Required_Monthly_Util_Pct': required_monthly_util,
+        'Target_Utilization': target_utilization,
     }
 
 
